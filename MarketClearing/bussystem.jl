@@ -16,7 +16,7 @@ struct Branch
     p_limit_pu::Float64  #active power limit, pu
 end
 
-struct PowerPlant
+mutable struct PowerPlant
     name::String
     bus::Int
     p_max::Float64
@@ -34,18 +34,13 @@ buses = [
 ]
 
 branches = [
-    Branch(1, 2, 0.02, 0.06, 0.8),
-    Branch(1, 3, 0.08, 0.24, 0.3),
-    Branch(2, 3, 0.06, 0.25, 0.2),
-    Branch(2, 4, 0.06, 0.18, 0.2),
-    Branch(2, 5, 0.04, 0.12, 0.6),
-    Branch(3, 4, 0.01, 0.03, 0.1),
-    Branch(4, 5, 0.08, 0.24, 0.1),
+    Branch(5, 2, 0.02, 0.06, 2.0),
+    Branch(4, 3, 0.08, 0.24, 2.0),
+    Branch(3, 1, 0.06, 0.18, 2.0),
+    Branch(2, 1, 0.04, 0.12, 2.0),
 ]
 
 plants = [
-    PowerPlant("Gen 2", 2, 200.0, -200.0, 200.0, 20.0),
-    PowerPlant("Gen 3", 3, 200.0, -200.0, 200.0, 20.0),
     PowerPlant("Gen 4", 4, 200.0, -200.0, 200.0, 20.0),
     PowerPlant("Gen 5", 5, 200.0, -200.0, 200.0, 20.0),
 ]
@@ -101,6 +96,7 @@ function solve_bus_market(plants, buses, branches; baseMVA = 100.0, v_min = 0.90
     # Fix voltage magnitude at the reference bus
     reference_bus = V[1]
     @constraint(model, voltage_sq[reference_bus] == 1.06^2)
+    #dont enfore constraints of power gen -- should be flexible
 
     #voltage change across branches (1a)
     @constraint(model, [e in E], voltage_sq[branches[e].to_bus] == voltage_sq[branches[e].from_bus] -
