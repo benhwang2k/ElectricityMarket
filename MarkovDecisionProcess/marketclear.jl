@@ -1,6 +1,6 @@
 module Market
 using JuMP, Gurobi, CSV, DataFrames, Statistics, MathOptInterface
-export PowerPlant, solve_market #, get_profit
+export PowerPlant, Branch, Bus, solve_market #, get_profit
 
 const MOI = MathOptInterface
 

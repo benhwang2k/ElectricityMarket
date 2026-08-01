@@ -26,8 +26,8 @@ u = [false]*T
 
 
 mutable struct State
-  gen::Matrix{Float64}
-  price::Vector{Float64}
+  gen::Matrix{Float64} #generator x hour
+  price::Matrix{Float64} #bus x hour
 end
 
 
@@ -63,8 +63,11 @@ function load_plants()
 
     push!(plants, Market.PowerPlant(
       plants_df.name[i],
+      plants_df.bus[i],
       plants_df.capacity[i],
       plants_df.min_output[i],
+      plants_df.q_max[i],
+      plants_df.q_min[i],
       plants_df.no_load_cost[i],
       plants_df.startup_cost[i],
       plants_df.shutdown_cost[i],
@@ -83,26 +86,61 @@ function load_plants()
   return plants
 end
 
+branches_df = CSV.read("MarkovDecisionProcess/data/branches.csv", DataFrame)
 
-demands_df = CSV.read("MarketClearing/data/demand.csv", DataFrame)
-
-
-function next_state(plants, new_demand)
-  if !(is_demand_feasible(plants, new_demand))
-    print("demand not feasible")
-    return state
+function load_branches()
+  branches = Market.Branch[]
+  for i in eachindex(branches_df.r)
+    push!(branches, Market.Branch(
+      branches_df.from_bus[i],
+      branches_df.to_bus[i],
+      branches_df.r[i],
+      branches_df.x[i],
+      branches_df.s_limit_pu[i]
+    ))
   end
+  return branches
+end
+
+buses_df = CSV.read("MarkovDecisionProcess/data/buses.csv", DataFrame)
+
+function load_buses()
+  buses = Market.Bus[]
+  for bus_id in sort(unique(buses_df.bus_id))
+    rows = sort(filter(row -> row.bus_id == bus_id, buses_df),:hour)
+    push!(buses, Market.Bus(
+      bus_id,
+      Float64.(rows.p_demand),
+      Float64.(rows.q_demand)
+    ))
+  end
+  return buses
+end
+  
+
+
+function next_state(plants, buses, branches)
   # capactiy of next day = cap of prev - gen + solar
   k = 1
   
   # solve
-  g, price, commitment = Market.solve_market(plants, [new_demand])
+  results = Market.solve_market(plants, buses, branches)
   
-
-  if g === nothing
+  if results === nothing
     println("market solve failed")
     return nothing
   end
+
+  g = results.p_generation_mw
+  commitment = results.commitment
+
+  V = [bus.id for bus in buses]
+  H = eachindex(buses[1].p_demand)
+
+  price = [
+      results.active_price[(v, h)]
+      for v in V, h in H
+  ]
 
   next_state = State(g, price)  
   # plant controllable capacity (ie gas generation)
@@ -153,22 +191,6 @@ function next_state(plants, new_demand)
 end
 
 
-function is_demand_feasible(plants, demand)
-  downcapacity = 0
-  capacity = 0
-  for p in plants
-    upc = min(p.init_gen + p.ramp_up, p.capacity)
-    downc = max(p.init_gen - p.ramp_down, p.min_output)
-    if p.init_gen < p.ramp_down
-      downc = 0
-    end
-    capacity += upc
-    downcapacity += downc
-  end
-  return downcapacity <= demand <= capacity
-end
-
-
 function print_cap(plants)
   println()
   println()
@@ -181,6 +203,9 @@ end
 
 function simulate()
   plants = load_plants()
+  buses = load_buses()
+  branches = load_branches()
+
   state_array = State[]
 
   for t in 1:5
@@ -188,7 +213,7 @@ function simulate()
 
     println("t = ", t)
 
-    s = next_state(plants, demand)
+    s = next_state(plants, buses, branches)
 
     if s === nothing
         break
