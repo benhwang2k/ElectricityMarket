@@ -13,7 +13,7 @@ struct Branch
     to_bus::Int
     r::Float64     #resistance, per unit
     x::Float64     #reactance, per unit
-    p_limit_pu::Float64  #active power limit, pu
+    s_limit_pu::Float64  #apparent power limit, pu
 end
 
 mutable struct PowerPlant
@@ -26,18 +26,18 @@ mutable struct PowerPlant
 end
 
 buses = [
-    Bus(1,  0.0,  0.0),
-    Bus(2, 20.0, 10.0),
+    Bus(1,  0.0,  0.0),  # slack/external grid
+    Bus(2, 35.0, 12.0),
     Bus(3, 45.0, 15.0),
-    Bus(4, 40.0,  5.0),
-    Bus(5, 60.0, 10.0),
+    Bus(4, 30.0, 10.0),
+    Bus(5, 40.0, 13.0),
 ]
 
 branches = [
-    Branch(5, 2, 0.02, 0.06, 2.0),
-    Branch(4, 3, 0.08, 0.24, 2.0),
-    Branch(3, 1, 0.06, 0.18, 2.0),
-    Branch(2, 1, 0.04, 0.12, 2.0),
+    Branch(1, 2, 0.008, 0.040, 2.00),  # 200 MVA
+    Branch(2, 3, 0.012, 0.050, 0.90),  #  90 MVA
+    Branch(2, 4, 0.010, 0.040, 1.10),  # 110 MVA
+    Branch(4, 5, 0.015, 0.060, 0.75),  #  75 MVA
 ]
 
 plants = [
@@ -95,7 +95,7 @@ function solve_bus_market(plants, buses, branches; baseMVA = 100.0, v_min = 0.90
 
     # Fix voltage magnitude at the reference bus
     reference_bus = V[1]
-    @constraint(model, voltage_sq[reference_bus] == 1.06^2)
+    @constraint(model, voltage_sq[reference_bus] == 1.00)
     #dont enfore constraints of power gen -- should be flexible
 
     #voltage change across branches (1a)
@@ -109,6 +109,7 @@ function solve_bus_market(plants, buses, branches; baseMVA = 100.0, v_min = 0.90
         voltage_sq[branches[e].from_bus] * current_sq[e]
     )
 
+    #these are wrong should be the apparent power limit
     # sending-end active-power limit
     @constraint(model, [e in E],
         -branches[e].p_limit_pu <=
