@@ -2,7 +2,7 @@ module Market
 using JuMP, Gurobi, CSV, DataFrames, Statistics
 export PowerPlant, solve_market #, get_profit
 
-
+const GUROBI_ENV = Gurobi.Env()
 
 # Might be interesting to also add minimum uptime, 
 # but this gets more complicated.
@@ -12,7 +12,7 @@ export PowerPlant, solve_market #, get_profit
 # As well as renewable (peak capacity, stochasticity, cost etc).  not sure.
 mutable struct PowerPlant
     name::String # fixed
-    soc:Float64 # STATE VARIABLE units: kWH
+    soc::Float64 # STATE VARIABLE units: kWH
     capacity::Float64 # fixed 
     min_output::Float64 # fixed
     no_load_cost::Float64 # fixed
@@ -27,7 +27,7 @@ mutable struct PowerPlant
 end
 
 function solve_market(plants, demands)
-    model = Model(Gurobi.Optimizer)
+    model = Model(() -> Gurobi.Optimizer(GUROBI_ENV))
     set_silent(model)
 
     I = eachindex(plants)
