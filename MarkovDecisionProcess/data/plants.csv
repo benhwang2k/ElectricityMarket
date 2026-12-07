@@ -1,5 +1,5 @@
-name,bus,capacity,min_output,q_max,q_min,no_load_cost,startup_cost,shutdown_cost,min_up,min_down,ramp_up,ramp_down,init_status,init_gen,block1_frac,block1_cost,block2_frac,block2_cost,block3_frac,block3_cost,bid
-Combined Cycle Gas,2,100.0,25.0,50.0,-40.0,400.0,2500.0,0.0,3,2,50.0,50.0,5,50.0,0.4,28.0,0.35,34.0,0.25,44.0,1
-Gas Peaker,3,60.0,0.0,35.0,-30.0,100.0,500.0,0.0,1,1,60.0,60.0,-3,0.0,0.5,55.0,0.3,75.0,0.2,110.0,1
-Hydro,5,70.0,0.0,50.0,-50.0,50.0,100.0,0.0,1,1,70.0,70.0,10,25.0,0.5,8.0,0.3,14.0,0.2,25.0,1.2
+name,bus,capacity,min_output,q_max,q_min,no_load_cost,startup_cost,shutdown_cost,ramp_up,ramp_down,init_status,init_gen,block1_frac,block1_cost,block2_frac,block2_cost,block3_frac,block3_cost,bid
+Combined Cycle Gas,2,100.0,25.0,50.0,-40.0,400.0,2500.0,0.0,50.0,50.0,5,50.0,0.4,28.0,0.35,34.0,0.25,44.0,1
+Gas Peaker,3,60.0,0.0,35.0,-30.0,100.0,500.0,0.0,60.0,60.0,-3,0.0,0.5,55.0,0.3,75.0,0.2,110.0,1
+Hydro,5,70.0,0.0,50.0,-50.0,50.0,100.0,0.0,70.0,70.0,10,25.0,0.5,8.0,0.3,14.0,0.2,25.0,1.2
 

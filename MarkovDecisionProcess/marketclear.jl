@@ -28,8 +28,6 @@ mutable struct PowerPlant
     no_load_cost::Float64
     startup_cost::Float64
     shutdown_cost::Float64
-    min_up::Int
-    min_down::Int
     ramp_up::Float64
     ramp_down::Float64
     init_commit::Int
@@ -40,6 +38,7 @@ mutable struct PowerPlant
     bid::Float64
 end
 
+#add bids into solve market
 function solve_market(plants, buses, branches; 
     baseMVA = 100.0, v_min = 0.9, v_max = 1.1, slack_bus = 1, slack_cost = 200.0)
 
@@ -157,52 +156,6 @@ function solve_market(plants, buses, branches;
     @constraint(model, [i in I], baseMVA * p_generation[i, 1] - plants[i].init_gen <= plants[i].ramp_up)
     @constraint(model, [i in I], plants[i].init_gen - baseMVA * p_generation[i, 1] <= plants[i].ramp_down)
     
-
-    #minimum up and downtime constraints
-    for i in I
-        T = length(H)
-        UT = plants[i].min_up
-        G = min(T, max(0, (UT - plants[i].init_status) * plants[i].init_commit))
-        # (21)
-        @constraint(model, sum(1 - commitment[i, h] for h in 1:G) == 0)
-
-        # (22)
-        if max(G + 1, 2) <= T - UT + 1
-            @constraint(model, [h in max(G + 1, 2):(T-UT+1)],
-                sum(commitment[i, n] for n in h:(h+UT-1)) >= UT * (startup[i, h])
-            )
-        end
-
-        # (23)
-        if T - UT + 2 <= T
-            @constraint(model, [h in (T-UT+2):T],
-                sum(commitment[i, n] - (startup[i, h]) for n in h:T) >= 0
-            )
-        end
-    end
-
-    for i in I
-        T = length(H)
-        DT = plants[i].min_down
-        L = min(T, max(0, (DT + plants[i].init_status) * (1 - plants[i].init_commit)))
-        # (24)
-        @constraint(model, sum(commitment[i, h] for h in 1:L) == 0)
-
-        # (25)
-        if max(L + 1, 2) <= T - DT + 1
-            @constraint(model, [h in max(L + 1, 2):(T-DT+1)],
-                sum(1 - commitment[i, n] for n in h:(h+DT-1)) >= DT * (shutdown[i, h])
-            )
-        end
-
-        # (26)
-        if T - DT + 2 <= T
-            @constraint(model, [h in (T-DT+2):T],
-                sum(1 - commitment[i, n] - (shutdown[i, h]) for n in h:T) >= 0
-            )
-        end
-    end
-    #-----------------------------------------------------------------------------------
 
     #network constraints
 
@@ -394,13 +347,13 @@ function solve_market(plants, buses, branches;
     #prices at each nodef
     active_prices = Dict(
         (v, h) =>
-            shadow_price(active_balance[(v, h)]) / baseMVA
+            dual(active_balance[(v, h)]) / baseMVA
         for v in V, h in H
     )
 
     reactive_prices = Dict(
         (v, h) =>
-            shadow_price(reactive_balance[(v, h)]) / baseMVA
+            dual(reactive_balance[(v, h)]) / baseMVA
         for v in V, h in H
     )
 

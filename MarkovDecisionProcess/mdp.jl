@@ -71,8 +71,6 @@ function load_plants()
       plants_df.no_load_cost[i],
       plants_df.startup_cost[i],
       plants_df.shutdown_cost[i],
-      plants_df.min_up[i],
-      plants_df.min_down[i],
       plants_df.ramp_up[i],
       plants_df.ramp_down[i],
       init_commit,
