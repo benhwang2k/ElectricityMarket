@@ -47,7 +47,10 @@ function load_plants(path = joinpath(DATA_DIR, "plants.csv"))
       plants_df.init_gen[i],
       block_fracs,
       block_costs,
-      plants_df.bid[i])
+      plants_df.bid[i],
+      plants_df.state_of_charge[i],
+      plants_df.soc_max[i],
+      plants_df.renewable_cost[i])
     )
   end
   return plants
@@ -121,4 +124,88 @@ function clear_market(plants, buses, branches)
   ]
   state = MarketState(price, g, commitment)
   return results, state
+end
+
+function compute_profit(plants, i, results, state)
+  plant = plants[i]
+  revenue = 0.0
+  cost = 0.0
+
+  for h in axes(state.gen, 2) #hours indexing
+    revenue += state.prices[plant.bus, h] * state.gen[i, h]
+    
+    for b in eachindex(plant.block_costs)
+      cost += results.block_generation_mw[i, h, b] * plant.block_costs[b]
+    end
+    #renew cost
+    cost += results.renewable_generation_mw[i, h] * plant.renewable_cost
+    # fixed costs
+    cost += plant.no_load_cost  * state.commit[i, h]
+    cost += plant.startup_cost  * results.startup[i, h]
+    cost += plant.shutdown_cost * results.shutdown[i, h]
+  end
+
+  
+
+  return revenue - cost
+end
+
+compute_all_profits(plants, results, state) =
+  [compute_profit(plants, i, results, state) for i in eachindex(plants)]
+
+function update_plants!(plants, results)
+  #state is a scalar which is the capacity
+  
+  for i in eachindex(plants)
+    used = sum(results.renewable_generation_mw[i, :])
+    plants[i].state_of_charge = max(plants[i].state_of_charge - used, 0.0)
+  end
+  return plants
+end
+
+#update rule for how much energy each plant gets
+function update_exogenous!(plants, inflow::AbstractVector{<:Real})
+  length(inflow) == length(plants) || error("need one inflow per plant")
+  for i in eachindex(plants)
+    plants[i].state_of_charge = min(plants[i].state_of_charge + inflow[i], plants[i].soc_max)
+  end
+  return plants
+end
+get_soc(plants) = [p.state_of_charge for p in plants]
+
+function step!(plants, buses, branches, bids, agent, inflow)
+  set_bids!(plants, bids)
+
+  out = clear_market(plants, buses, branches)
+  out === nothing && error("market solve failed")
+  results, outcome = out
+
+  reward = compute_profit(plants, agent, results, outcome)
+  update_plants!(plants, results)
+  update_exogenous!(plants, inflow)
+
+  return get_soc(plants), reward, outcome, results
+end
+#action is also a scalar which is the bid
+
+#when updating, have everything reinitialize, only the state (capacity) should stay between market
+#set up state of charge variable and state of charge cost, generators should use this before turning on cuz its cheaper
+#should calculate renewable generation based on the dataset, add on at each new market
+
+function simulate(policy, n_steps; agent = 3, inflows = nothing)
+  plants, buses, branches = load_plants(), load_buses(), load_branches()
+  n = length(plants)
+  socs = [get_soc(plants)]
+  rewards = Float64[]
+
+  for t in 1:n_steps
+    bids = policy(socs[end])
+    inflow = inflows === nothing ? zeros(n) : inflows[t]
+    soc, r, _, _ = step!(plants, buses, branches, bids, agent, inflow)
+    push!(socs, soc)
+    push!(rewards, r)
+  end
+
+  return socs, rewards
+
 end

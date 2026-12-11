@@ -36,6 +36,9 @@ mutable struct PowerPlant
     block_fracs::Vector{Float64}
     block_costs::Vector{Float64}
     bid::Float64
+    state_of_charge::Float64
+    soc_max::Float64
+    renewable_cost::Float64
 end
 
 #add bids into solve market
@@ -93,6 +96,7 @@ function solve_market(plants, buses, branches;
     #setting up variables
     @variable(model, p_generation[i in I, h in H] >= 0)
     @variable(model, q_generation[i in I, h in H])
+    @variable(model, renewable_generation[i in I, h in H] >= 0)
 
     @variable(model, commitment[i in I, h in H], Bin)
     @variable(model, startup[i in I, h in H], Bin)
@@ -108,14 +112,17 @@ function solve_market(plants, buses, branches;
     @variable(model, active_flow[e in E, h in H])
     @variable(model, reactive_flow[e in E, h in H])
 
-    #setting up block generation, connect to p_generation plus capping each block
+    #setting up block generation, connect to p_generation plus capping each block, adding renew gen too
     @variable(model, block_generation[i in I, h in H, b in 1:length(plants[i].block_fracs)] >= 0)
+    @expression(model, thermal_generation[i in I, h in H],
+        sum(block_generation[i, h, b] for b in 1:length(plants[i].block_fracs)))
     @constraint(model, [i in I, h in H], p_generation[i, h] == 
-        sum(block_generation[i, h, b] for b in 1:length(plants[i].block_fracs)) / baseMVA
+        (thermal_generation[i, h] + renewable_generation[i, h]) / baseMVA
     )
     @constraint(model, [i in I, h in H, b in 1:length(plants[i].block_fracs)], 
         block_generation[i, h, b] <= plants[i].capacity * plants[i].block_fracs[b] * commitment[i, h]
     )
+    @constraint(model, [i in I], sum(renewable_generation[i, h] for h in H) <= plants[i].state_of_charge)
 
     #setting up the slack bus constraints
     @constraint(model, [h in H], voltage_sq[slack_bus, h] == 1.0)
@@ -133,14 +140,17 @@ function solve_market(plants, buses, branches;
         for i in I for h in H for b in 1:length(plants[i].block_fracs)))
     @expression(model, slack_gen_cost,
         sum(slack_cost * baseMVA * p_slack[h] for h in H))
-    @objective(model, Min, startup_cost + shutdown_cost + no_load_cost + block_variable_cost + slack_gen_cost)
+    @expression(model, renewable_cost,
+        sum(renewable_generation[i, h] * plants[i].renewable_cost * plants[i].bid for i in I for h in H))
+    @objective(model, Min, startup_cost + shutdown_cost + no_load_cost + 
+        block_variable_cost + slack_gen_cost + renewable_cost)
 
     #------------------------------------------------------------------------------------------------------------
     #generator constraints
 
     #q_gen and p_gen bounds
-    @constraint(model, [i in I, h in H], p_generation[i, h] <= plants[i].capacity / baseMVA * commitment[i, h])
-    @constraint(model, [i in I, h in H], p_generation[i, h] >= plants[i].min_output / baseMVA * commitment[i, h])
+    @constraint(model, [i in I, h in H], thermal_generation[i, h] <= plants[i].capacity * commitment[i, h])
+    @constraint(model, [i in I, h in H], thermal_generation[i, h] >= plants[i].min_output * commitment[i, h])
     @constraint(model, [i in I, h in H], q_generation[i, h] <= plants[i].q_max / baseMVA * commitment[i, h])
     @constraint(model, [i in I, h in H], q_generation[i, h] >= plants[i].q_min / baseMVA * commitment[i, h])
 
@@ -149,12 +159,12 @@ function solve_market(plants, buses, branches;
     @constraint(model, [i in I, h in H[2:end]], commitment[i, h] - commitment[i, h-1] == startup[i, h] - shutdown[i, h])
 
     #ramping up and down constraints on generation in pu
-    @constraint(model, [i in I, h in H[2:end]], baseMVA * (p_generation[i, h] - p_generation[i, h-1]) <= plants[i].ramp_up)
-    @constraint(model, [i in I, h in H[2:end]], baseMVA * (p_generation[i, h-1] - p_generation[i, h]) <= plants[i].ramp_down)
+    @constraint(model, [i in I, h in H[2:end]], (thermal_generation[i, h] - thermal_generation[i, h-1]) <= plants[i].ramp_up)
+    @constraint(model, [i in I, h in H[2:end]], (thermal_generation[i, h-1] - thermal_generation[i, h]) <= plants[i].ramp_down)
 
     #initial condition constraints (so we can start from any combination of market horizons)
-    @constraint(model, [i in I], baseMVA * p_generation[i, 1] - plants[i].init_gen <= plants[i].ramp_up)
-    @constraint(model, [i in I], plants[i].init_gen - baseMVA * p_generation[i, 1] <= plants[i].ramp_down)
+    @constraint(model, [i in I], thermal_generation[i, 1] - plants[i].init_gen <= plants[i].ramp_up)
+    @constraint(model, [i in I], plants[i].init_gen - thermal_generation[i, 1] <= plants[i].ramp_down)
     
 
     #network constraints
@@ -305,7 +315,8 @@ function solve_market(plants, buses, branches;
     end
 
     undo = fix_discrete_variables(model)
-
+    set_optimizer_attribute(model, "Presolve", 0)
+    
     optimize!(model)
 
     if termination_status(model) != MOI.OPTIMAL
@@ -328,6 +339,7 @@ function solve_market(plants, buses, branches;
 
     #These are already stored in MW
     block_gen_values = value.(block_generation)
+    renewable_gen_values = value.(renewable_generation)
     commit_values = round.(Int, value.(commitment))
     startup_values = round.(Int, value.(startup))
     shutdown_values = round.(Int, value.(shutdown))
@@ -408,6 +420,7 @@ function solve_market(plants, buses, branches;
         p_generation_mw = p_gen_values,
         q_generation_mvar = q_gen_values,
         block_generation_mw = block_gen_values,
+        renewable_generation_mw = renewable_gen_values,
 
         commitment = commit_values,
         startup = startup_values,
