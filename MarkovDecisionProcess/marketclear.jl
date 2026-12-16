@@ -12,7 +12,7 @@ struct Branch
     s_limit_pu::Float64  #apparent power limit, pu
 end
 
-struct Bus
+mutable struct Bus
     id::Int
     p_demand::Vector{Float64}  #active demand, MW
     q_demand::Vector{Float64}  #reactive demand, MVAr

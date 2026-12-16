@@ -1,6 +1,6 @@
 include(joinpath(@__DIR__, "marketclear.jl"))   # old file did `using .Market` without include
 using .Market
-using CSV, DataFrames, Random
+using CSV, DataFrames, Random, JSON
 
 const DATA_DIR = joinpath(@__DIR__, "data")      # no more paths relative to where you launched Julia
 
@@ -85,6 +85,25 @@ function load_branches(path = joinpath(DATA_DIR, "branches.csv"))
   return branches
 end
 
+# clean_vpp-style solar: hourly MWh -> daily totals -> min-max scaled to [0, 1]
+function load_solar(path = joinpath(DATA_DIR, "solar_data.json"))
+  raw = JSON.parsefile(path)
+  hourly = [parse(Float64, r["value"]) for r in raw if r["value"] !== nothing]
+
+  n_days = length(hourly) ÷ 24                                   # whole days only
+  daily = vec(sum(reshape(hourly[1:24*n_days], 24, n_days), dims = 1))
+
+  daily = daily .- minimum(daily)                                # scale to [0, 1]
+  daily = daily ./ maximum(daily)
+  return (daily = daily, mean = sum(daily) / length(daily))
+end
+
+#random solar input draw
+function sample_inflow(solar, plants, rng; scale = 0.5)
+  s = rand(rng, solar.daily) - solar.mean        # roughly in [-0.5, 0.5]
+  return [s * scale * p.soc_max for p in plants] # use scale to adjust to liking
+end
+
 struct MarketState
   prices::Matrix{Float64}    # bus × hour, from last clearing
   gen::Matrix{Float64}       # plant × hour
@@ -124,6 +143,21 @@ function clear_market(plants, buses, branches)
   ]
   state = MarketState(price, g, commitment)
   return results, state
+end
+
+# Retry wrapper: ~1.5% of solves hit a Gurobi NUMERICAL_ERROR that depends on the
+# exact numbers. Nudging SoC down by a negligible amount and re-solving fixes it.
+function clear_market_retry(plants, buses, branches; tries = 3, nudge = 1e-4)
+  out = clear_market(plants, buses, branches)
+  k = 0
+  while out === nothing && k < tries
+    k += 1
+    for p in plants
+      p.state_of_charge = max(p.state_of_charge - nudge, 0.0)   # down, so never above soc_max
+    end
+    out = clear_market(plants, buses, branches)
+  end
+  return out
 end
 
 function compute_profit(plants, i, results, state)
@@ -167,7 +201,7 @@ end
 function update_exogenous!(plants, inflow::AbstractVector{<:Real})
   length(inflow) == length(plants) || error("need one inflow per plant")
   for i in eachindex(plants)
-    plants[i].state_of_charge = min(plants[i].state_of_charge + inflow[i], plants[i].soc_max)
+    plants[i].state_of_charge = clamp(plants[i].state_of_charge + inflow[i], 0.0, plants[i].soc_max)
   end
   return plants
 end
@@ -176,7 +210,7 @@ get_soc(plants) = [p.state_of_charge for p in plants]
 function step!(plants, buses, branches, bids, agent, inflow)
   set_bids!(plants, bids)
 
-  out = clear_market(plants, buses, branches)
+  out = clear_market_retry(plants, buses, branches)
   out === nothing && error("market solve failed")
   results, outcome = out
 
@@ -192,6 +226,8 @@ end
 #set up state of charge variable and state of charge cost, generators should use this before turning on cuz its cheaper
 #should calculate renewable generation based on the dataset, add on at each new market
 
+#make set_socs!
+#be able to set the x0 (socs) in the simulate function
 function simulate(policy, n_steps; agent = 3, inflows = nothing)
   plants, buses, branches = load_plants(), load_buses(), load_branches()
   n = length(plants)
@@ -208,4 +244,36 @@ function simulate(policy, n_steps; agent = 3, inflows = nothing)
 
   return socs, rewards
 
+end
+
+
+#sample from a uniform distribution??
+#take all days, and scale + avg over the days of the year check clean_vpp
+
+#-----------------------------------------------------------------------------------
+# Transition interface: set agent SoC -> clear one market -> return new agent SoC
+#-----------------------------------------------------------------------------------
+
+# Load everything once; reuse across many transition calls
+make_env() = (plants = load_plants(), buses = load_buses(),
+              branches = load_branches(), solar = load_solar())
+
+# x      : agent's soc as a fraction of its battery, in [0, 1]
+# returns: agent's soc after one market + one random solar draw, in [0, 1]
+function transition(x, env, rng; agent = 3, bids = ones(length(env.plants)), scale = 0.5)
+  plants = deepcopy(env.plants)            # fresh copy: calls never affect each other
+
+  # state = agent's soc only; other plants' socs are random each call
+  for i in eachindex(plants)
+    if i == agent
+      plants[i].state_of_charge = x * plants[i].soc_max
+    else
+      plants[i].state_of_charge = rand(rng) * plants[i].soc_max
+    end
+  end
+
+  inflow = sample_inflow(env.solar, plants, rng; scale = scale)
+  soc, reward, _, _ = step!(plants, env.buses, env.branches, bids, agent, inflow)
+
+  return soc[agent] / plants[agent].soc_max, reward
 end
