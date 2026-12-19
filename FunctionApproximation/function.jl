@@ -279,6 +279,11 @@ function eval_f(f::PWMLinearFunction, x::Vector{Float64})
 	return val
 end
 
+function (f::PWMLinearFunction)(x::Vector{Float64})
+	return eval_f(f, x)
+end
+  
+
 function weight(c,x)
 	p = 1
 	for i in eachindex(c)
@@ -293,6 +298,15 @@ function refine(f::PWMLinearFunction)
 	n = length(grid[1])
 	newg = Vector
 =#
+
+function integrate(f::MultiLinearFunction)
+    if length(f.x1) > 1
+	@error "This function can only handle 1-D functions"
+	return NaN 
+    end
+    dx = f.x2[1] - f.x1[1]
+    return ((f.y[f.x1] + f.y[f.x2])/2.0) * dx
+end
 
 function integrate(f::MultiLinearFunction, x1, x2, x)
 	# This function integrates f over the box [x1, x2]
